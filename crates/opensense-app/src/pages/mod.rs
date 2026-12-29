@@ -114,12 +114,17 @@ fn page_layer(
     } else {
         StackPanel::new().spacing(16.0).children(children).into()
     };
-    let framed: View = Border::new()
-        .max_width(theme::PAGE_MAX_WIDTH)
-        .horizontal_alignment(HorizontalAlignment::Center)
-        .padding(theme::page_padding())
-        .content(body)
-        .into();
+    // The dashboard fills the page (its own grid keeps 85 % of the width); the scrolling pages keep the column width.
+    let framed: View = if fit {
+        Border::new().padding(theme::page_padding()).content(body).into()
+    } else {
+        Border::new()
+            .max_width(theme::PAGE_MAX_WIDTH)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .padding(theme::page_padding())
+            .content(body)
+            .into()
+    };
     let page_content: View = if fit {
         framed
     } else {

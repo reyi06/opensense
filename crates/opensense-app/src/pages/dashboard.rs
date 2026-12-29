@@ -1,19 +1,22 @@
 //! The dashboard: the CPU and GPU temperature graphs, one above the other, the fan tiles below them. It scales to
 //! the window (no scrolling): the two graphs share the height the header and the fan tiles leave.
 
+use opensense_contract::hardware::FanId;
 use windows_reactor::*;
 
 use crate::app::{Model, Msg};
 use crate::controls::fan_rotor::{FanRotor, FanRotorInput};
 use crate::controls::temperature_chart::{TemperatureChart, TemperatureChartInput};
 use crate::controls::tile_grid;
-use crate::format::{self, SharedHistory};
+use crate::format::{self, SharedHistory, temperature_scale};
 use crate::localization as l10n;
 use crate::shell::window::MainWindow;
 use crate::theme::{self, Theme};
 use crate::viewmodels::monitor::FanReading;
 
 const MIN_COLUMN_WIDTH: f64 = 240.0;
+/// The panel spans 85 % of the page width, centred: 7.5 % empty each side.
+const PANEL_SHARE: f64 = 0.85;
 
 pub fn view(model: &Model, theme: Theme, animate_boost: bool, cx: &mut ViewContext<MainWindow>) -> Vec<View> {
     let monitor = &model.monitor;
@@ -49,7 +52,7 @@ pub fn view(model: &Model, theme: Theme, animate_boost: bool, cx: &mut ViewConte
     let fans = fan_tiles(model, theme, animate_boost);
     let has_gpu = monitor.has_gpu;
     let mut grid = Grid::new()
-        .width(model.page_width())
+        .grid_column(1)
         .rows([GridLength::Auto, GridLength::STAR, GridLength::STAR, GridLength::Auto])
         .row_spacing(16.0);
     let mut items: Vec<View> = vec![top.into()];
@@ -81,7 +84,15 @@ pub fn view(model: &Model, theme: Theme, animate_boost: bool, cx: &mut ViewConte
     }
     items.push(Border::new().grid_row(3).content(fans).into());
     grid = grid.children(items);
-    vec![grid.into()]
+    let side = (1.0 - PANEL_SHARE) / 2.0;
+    let panel = Grid::new()
+        .columns([
+            GridLength::Star(side),
+            GridLength::Star(PANEL_SHARE),
+            GridLength::Star(side),
+        ])
+        .children((grid,));
+    vec![panel.into()]
 }
 
 /// The fan tiles: speed, what drives it, and the rotor.
@@ -149,6 +160,26 @@ fn fan_tile(fan: &FanReading, model: &Model, theme: Theme, animate_boost: bool) 
                 .text_wrapping(TextWrapping::NoWrap)
                 .text_trimming(TextTrimming::CharacterEllipsis),
         ));
+    // The temperature this fan's chip is at, big, on the card's left.
+    let monitor = &model.monitor;
+    let (temperature, celsius) = match fan.id {
+        FanId::Cpu => (monitor.cpu_temperature_text(), monitor.cpu_temperature()),
+        FanId::Gpu | FanId::Gpu2 => (monitor.gpu_temperature_text(), monitor.gpu_temperature()),
+        _ => (String::from("--"), None),
+    };
+    let text_color = if theme.light {
+        Color::argb(0xE4, 0, 0, 0)
+    } else {
+        Color::rgb(0xFF, 0xFF, 0xFF)
+    };
+    let temperature_color: Color = celsius.map_or(text_color, |c| temperature_scale::color_for(c).into());
+    let shown = TextBlock::new()
+        .text(&temperature)
+        .font_size(46.0)
+        .font_weight(FontWeight::SEMI_BOLD)
+        .line_height(56.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .foreground(temperature_color);
     let rotor = FanRotorInput {
         rpm: fan.rpm.unwrap_or(0),
         boost: fan.boost.map(f64::from),
@@ -158,12 +189,16 @@ fn fan_tile(fan: &FanReading, model: &Model, theme: Theme, animate_boost: bool) 
     };
     let row = Grid::new()
         .grid_row(1)
-        .columns([GridLength::Auto, GridLength::STAR])
-        .column_spacing(12.0)
+        .columns([GridLength::Auto, GridLength::Auto, GridLength::STAR])
+        .column_spacing(18.0)
         .children((
-            text,
+            shown,
             Border::new()
                 .grid_column(1)
+                .vertical_alignment(VerticalAlignment::Center)
+                .content(text),
+            Border::new()
+                .grid_column(2)
                 .height(150.0)
                 .vertical_alignment(VerticalAlignment::Center)
                 .content(component::<FanRotor>(format!("rotor-{}", fan.id.name()), rotor)),
