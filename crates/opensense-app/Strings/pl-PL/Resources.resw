@@ -521,14 +521,6 @@
     <value>Temperatura GPU</value>
     <comment>Tile caption.</comment>
   </data>
-  <data name="Dashboard_LoadDetail" xml:space="preserve">
-    <value>Obciążenie {0} · {1}</value>
-    <comment>Under a temperature: {0} = usage percentage (e.g. 45%), {1} = the chip's model name.</comment>
-  </data>
-  <data name="Dashboard_AsleepDetail" xml:space="preserve">
-    <value>Uśpiony · {0}</value>
-    <comment>Under the GPU temperature while the graphics chip is powered down: {0} = its model name.</comment>
-  </data>
   <data name="Dashboard_Cooling.Text" xml:space="preserve">
     <value>Chłodzenie</value>
     <comment>Card title.</comment>
@@ -2129,5 +2121,9 @@ Szczegóły: {1}</value>
   <data name="Fullscreen_Exit/Content" xml:space="preserve">
     <value>Exit fullscreen</value>
     <comment>Same button and menu item while fullscreen (F11 or Escape leaves it).</comment>
+  </data>
+  <data name="Dashboard_ChartHover/Text" xml:space="preserve">
+    <value>{0} · {1} load</value>
+    <comment>Readout on a dashboard temperature graph while the pointer is over it. {0} = the temperature there (e.g. 58°), {1} = the load there (e.g. 12%).</comment>
   </data>
 </root>

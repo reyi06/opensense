@@ -6,7 +6,7 @@ use windows_reactor::*;
 use opensense_contract::control::{CurvePoint, FanControlMode, FanCurve};
 use opensense_contract::hardware::FanChip;
 
-use crate::app::{FansMsg, Model, Msg};
+use crate::app::{FansMsg, Model, Msg, SystemMsg};
 use crate::controls::fan_curve_editor::{CurveEditorInput, FanCurveEditor};
 use crate::controls::fan_rotor::{FanRotor, FanRotorInput};
 use crate::controls::segmented::{Segment, Segmented};
@@ -15,6 +15,7 @@ use crate::controls::slider_ticks;
 use crate::controls::tile_grid;
 use crate::format;
 use crate::localization::{self as l10n, names};
+use crate::services::cpu_mode::CPU_MODES;
 use crate::shell::window::MainWindow;
 use crate::theme::{self, Theme};
 use crate::viewmodels::fans::{FAN_MODES, FAN_PRESETS, FanPreset, FanProfiles, ManualFan};
@@ -153,6 +154,8 @@ pub fn view(model: &Model, theme: Theme, animate_boost: bool, cx: &mut ViewConte
             .content(switch)
             .view(theme, width),
     );
+    // The cooling and performance cards live here; the dashboard is the instrument panel.
+    children.push(controls(model, theme, cx));
     children
 }
 
@@ -482,4 +485,166 @@ fn boost_keys(index: usize, percent: f64, slider: Slider, cx: &mut ViewContext<M
         true
     });
     Border::new().on_preview_key_down(keys).content(slider).into()
+}
+
+/// The cooling and performance cards (Performance alone, across the page, where nothing drives the fans).
+fn controls(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow>) -> View {
+    let fans = &model.fans;
+    let mut cards: Vec<View> = Vec::new();
+    if fans.cooling_available {
+        cards.push(cooling_card(model, theme, cx));
+    }
+    let performance = performance_card(model, theme, cx);
+    cards.push(if fans.cooling_available {
+        Border::new().grid_column(1).content(performance).into()
+    } else {
+        Border::new().grid_column_span(2).content(performance).into()
+    });
+    Grid::new()
+        .columns([GridLength::STAR, GridLength::STAR])
+        .column_spacing(16.0)
+        .children(cards)
+        .into()
+}
+
+fn cooling_card(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow>) -> View {
+    let fans = &model.fans;
+    let segments: Vec<Segment> = FAN_MODES
+        .iter()
+        .map(|mode| Segment::text(names::fan_mode(*mode)))
+        .collect();
+    let modes = Segmented {
+        segments: &segments,
+        selected: Some(fans.mode_index()),
+        enabled: fans.has_fans,
+        stretch: true,
+        theme,
+    }
+    .view(|i| cx.message(Msg::Fans(FansMsg::Mode(FAN_MODES[i]))));
+    let mut children: Vec<View> = vec![
+        theme::subtitle(l10n::get("Dashboard_Cooling/Text")).into(),
+        modes,
+        theme::caption_muted(fans.mode_description(), theme).into(),
+    ];
+    if let Some(reason) = &fans.lock_reason {
+        children.push(
+            InfoBar::new()
+                .message(reason)
+                .severity(InfoBarSeverity::Informational)
+                .is_closable(false)
+                .is_open(true)
+                .into(),
+        );
+    }
+    if fans.cool_boost_available {
+        let text = StackPanel::new().children((
+            theme::body_strong("CoolBoost"),
+            theme::caption_muted(l10n::get("Dashboard_CoolBoost/Text"), theme),
+        ));
+        let switch = theme::bare_toggle(
+            fans.cool_boost,
+            crate::app::sync_callback(cx, |on: bool| Msg::Fans(FansMsg::CoolBoost(on))),
+        );
+        children.push(Grid::new().children((text, switch)).into());
+    }
+    theme::card(theme)
+        .content(StackPanel::new().spacing(12.0).children(children))
+        .into()
+}
+
+fn performance_card(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow>) -> View {
+    let fans = &model.fans;
+    let system = &model.system;
+    let mut children: Vec<View> = vec![theme::subtitle(l10n::get("Dashboard_Performance/Text")).into()];
+    if fans.operating_modes_available {
+        let segments: Vec<Segment> = fans
+            .operating_modes
+            .iter()
+            .map(|option| Segment::text(&option.name))
+            .collect();
+        let modes = Segmented {
+            segments: &segments,
+            selected: fans.operating_mode_index,
+            enabled: true,
+            stretch: true,
+            theme,
+        }
+        .view(|i| cx.message(Msg::Fans(FansMsg::OperatingMode(i))));
+        let mut section: Vec<View> = vec![
+            modes,
+            theme::caption_muted(fans.operating_mode_description(), theme).into(),
+        ];
+        if let Some(note) = &fans.operating_mode_note {
+            section.push(theme::caption(note).foreground(theme.caution()).into());
+        }
+        children.push(StackPanel::new().spacing(12.0).children(section).into());
+    }
+    if system.power_plans_available {
+        let names: Vec<String> = system.power_plans.iter().map(|plan| plan.name.clone()).collect();
+        let combo = ComboBox::new()
+            .header(TextBlock::new().text(l10n::get("Dashboard_PowerPlan/Header")))
+            .items_source(names)
+            .selected_index(system.selected_power_plan)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .on_selection_changed(crate::app::sync_callback(cx, |index: Option<usize>| {
+                Msg::System(SystemMsg::PowerPlan(index))
+            }));
+        children.push(StackPanel::new().spacing(8.0).children((combo,)).into());
+    }
+    let cpu_segments: Vec<Segment> = CPU_MODES
+        .iter()
+        .map(|mode| Segment::text(names::cpu_mode(*mode)))
+        .collect();
+    let cpu_modes = Segmented {
+        segments: &cpu_segments,
+        selected: Some(model.cpu.mode().index()),
+        enabled: true,
+        stretch: true,
+        theme,
+    }
+    .view(|i| cx.message(Msg::CpuMode(CPU_MODES[i])));
+    children.push(
+        StackPanel::new()
+            .spacing(12.0)
+            .children((
+                theme::caption_muted(l10n::get("Dashboard_CpuMode/Text"), theme),
+                cpu_modes,
+                theme::caption_muted(names::cpu_mode_description(model.cpu.mode()), theme),
+            ))
+            .into(),
+    );
+    let power_source = l10n::get(if model.monitor.on_ac_power() {
+        "PowerSource_PluggedIn"
+    } else {
+        "PowerSource_Battery"
+    });
+    let mut facts: Vec<View> = vec![
+        StackPanel::new()
+            .children((
+                theme::caption_muted(l10n::get("Dashboard_PowerSource/Text"), theme),
+                theme::body_strong(power_source),
+            ))
+            .into(),
+    ];
+    if model.monitor.has_system_temperature {
+        facts.push(
+            StackPanel::new()
+                .grid_column(1)
+                .children((
+                    theme::caption_muted(l10n::get("Dashboard_SystemTemperature/Text"), theme),
+                    theme::body_strong(model.monitor.system_temperature_text()),
+                ))
+                .into(),
+        );
+    }
+    children.push(
+        Grid::new()
+            .columns([GridLength::Auto, GridLength::Auto])
+            .column_spacing(24.0)
+            .children(facts)
+            .into(),
+    );
+    theme::card(theme)
+        .content(StackPanel::new().spacing(12.0).children(children))
+        .into()
 }

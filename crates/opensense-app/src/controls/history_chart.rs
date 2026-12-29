@@ -7,6 +7,11 @@ use crate::format::{HistoryBuffer, HistorySeries, temperature_scale};
 const MINIMUM: f64 = 25.0;
 const MAXIMUM: f64 = 100.0;
 
+/// The y of `value` (°C) in a chart `height` tall, on the same 25–100 scale as the plotted line.
+pub(crate) fn temperature_y(value: f64, height: f32) -> f32 {
+    height - ((value - MINIMUM) / (MAXIMUM - MINIMUM)).clamp(0.0, 1.0) as f32 * (height - 2.0) - 1.0
+}
+
 #[derive(Clone, PartialEq)]
 pub struct HistoryChart {
     pub series: HistorySeries,

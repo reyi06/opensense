@@ -13,5 +13,6 @@ pub mod segmented;
 pub mod settings_card;
 pub mod settings_expander;
 pub mod slider_ticks;
+pub mod temperature_chart;
 pub mod text_metrics;
 pub mod tile_grid;

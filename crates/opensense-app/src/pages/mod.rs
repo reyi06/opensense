@@ -95,7 +95,7 @@ fn page_layer(
     cx: &mut ViewContext<MainWindow>,
 ) -> Border {
     let animate_boost = layer_animates_boost(model, page, Instant::now());
-    let children = match page {
+    let mut children = match page {
         Page::Dashboard => dashboard::view(model, theme, animate_boost, cx),
         Page::Fans => fans::view(model, theme, animate_boost, cx),
         Page::Lighting => lighting::view(model, theme, cx),
@@ -107,15 +107,28 @@ fn page_layer(
     // 250 ms cubic-bezier smooth scroll). WinUI 3's newer `ScrollView` routes mouse wheels through `dwmcorei.dll`,
     // where `CPointerDeviceCache::Query` only handles pointer digitizers and passes `0.0` for mice, leaving `ninput`
     // stuck at its 16 px/line (48 physical px/notch) fallback.
-    let scroll = ScrollViewer::new()
-        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
-        .content(
-            Border::new()
-                .max_width(theme::PAGE_MAX_WIDTH)
-                .padding(theme::page_padding())
-                .content(StackPanel::new().spacing(16.0).children(children)),
-        );
+    // The dashboard scales to the window (no scrolling): its single grid fills the height. Other pages scroll.
+    let fit = page == Page::Dashboard && children.len() == 1;
+    let body: View = if fit {
+        children.remove(0)
+    } else {
+        StackPanel::new().spacing(16.0).children(children).into()
+    };
+    let framed: View = Border::new()
+        .max_width(theme::PAGE_MAX_WIDTH)
+        .horizontal_alignment(HorizontalAlignment::Center)
+        .padding(theme::page_padding())
+        .content(body)
+        .into();
+    let page_content: View = if fit {
+        framed
+    } else {
+        ScrollViewer::new()
+            .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+            .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+            .content(framed)
+            .into()
+    };
     // Outer `Border` hides `to` during pre-mount (`0.0 -> 1.0` once the GPU batch is armed) and controls hit-testing;
     // inner `Grid` owns the GPU Compositor `Opacity` and `Translation.Y` animations via `PageAnimator`.
     Border::new()
@@ -126,7 +139,7 @@ fn page_layer(
             Grid::new()
                 .automation_id(transition::page_layer_id(page))
                 .element_ref(animator.host(page))
-                .children((scroll,)),
+                .children((page_content,)),
         )
 }
 

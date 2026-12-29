@@ -94,14 +94,6 @@ impl MonitorViewModel {
         )
     }
 
-    pub fn cpu_load_text(&self) -> String {
-        format::percent(self.latest.as_ref().and_then(|t| t.cpu_load))
-    }
-
-    pub fn gpu_load_text(&self) -> String {
-        format::percent(self.latest.as_ref().and_then(|t| t.gpu_load))
-    }
-
     /// Once the device session is ready, and whenever it changes.
     pub fn attach(&mut self, session: &Session) {
         let caps = session.capabilities();
