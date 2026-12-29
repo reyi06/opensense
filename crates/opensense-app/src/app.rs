@@ -211,6 +211,9 @@ pub enum Msg {
     /// GPU transition batch completed; unmount the outgoing page and settle on the active page.
     PageTransitionFinish(u64),
     TogglePane,
+    /// Borderless fullscreen: F11, the Fullscreen button or the tray menu; Escape leaves it.
+    ToggleFullscreen,
+    ExitFullscreen,
     WindowCreated(isize),
     /// The window's light or dark scheme, as Windows or the theme setting makes it.
     ColorScheme(ColorScheme),
@@ -331,6 +334,13 @@ pub enum LightingMsg {
 pub enum FansMsg {
     Mode(FanControlMode),
     Preset(crate::viewmodels::fans::FanPreset),
+    /// Opens or closes the curve editor of the profile the fans run now.
+    EditProfile,
+    CancelProfileEdit,
+    /// A curve changed in the profile editor.
+    ProfileCurve(FanChip, opensense_contract::control::FanCurve),
+    /// Writes the profile editor's curves to `fan-profiles.json` and runs them.
+    SaveProfile,
     AutoBoost(bool),
     CoolBoost(bool),
     FanTable(usize),
@@ -365,6 +375,8 @@ pub struct Shell {
     pub page_transition: Option<PageTransition>,
     pub page_transition_id: u64,
     pub pane_open: bool,
+    /// Borderless fullscreen (no title bar row; the window fills its monitor).
+    pub fullscreen: bool,
     pub lighting_available: bool,
     pub fans_available: bool,
 }
@@ -432,6 +444,7 @@ impl Model {
                 page_transition: None,
                 page_transition_id: 0,
                 pane_open: true,
+                fullscreen: false,
                 lighting_available: false,
                 fans_available: false,
             },
@@ -785,6 +798,19 @@ impl Model {
         let push = match msg {
             FansMsg::Mode(mode) => fans.set_mode(mode),
             FansMsg::Preset(preset) => fans.set_preset(preset),
+            FansMsg::EditProfile => {
+                fans.edit_profile();
+                None
+            }
+            FansMsg::ProfileCurve(chip, curve) => {
+                fans.set_profile_curve(chip, curve);
+                None
+            }
+            FansMsg::SaveProfile => fans.save_profile(),
+            FansMsg::CancelProfileEdit => {
+                fans.cancel_profile_edit();
+                None
+            }
             FansMsg::AutoBoost(on) => fans.set_auto_boost(on),
             FansMsg::CoolBoost(on) => fans.set_cool_boost(on),
             FansMsg::FanTable(index) => fans.set_fan_table(index),
@@ -1067,6 +1093,15 @@ impl Model {
                 text: l10n::get("Tray_Open").into(),
                 action: Rc::new(|| send(Msg::ShowWindow)),
             },
+            MenuEntry::Item {
+                text: l10n::get(if self.shell.fullscreen {
+                    "Fullscreen_Exit/Content"
+                } else {
+                    "Fullscreen_Enter/Content"
+                })
+                .into(),
+                action: Rc::new(|| send(Msg::ToggleFullscreen)),
+            },
             MenuEntry::Separator,
         ];
         if self.fans.cooling_available {
@@ -1200,6 +1235,18 @@ impl Model {
         }
         self.command(Command::Quit);
     }
+    /// Borderless fullscreen ("windowed fullscreen"), for a dashboard on a second screen: F11 toggles it, Escape
+    /// leaves it.
+    fn set_fullscreen(&mut self, on: bool) {
+        if self.shell.fullscreen == on {
+            return;
+        }
+        self.shell.fullscreen = on;
+        if let Some(hwnd) = self.hwnd {
+            crate::shell::window_hooks::set_fullscreen(hwnd, on);
+        }
+    }
+
     pub fn has_commands(&self) -> bool {
         !self.commands.is_empty()
     }
@@ -1223,6 +1270,8 @@ impl Model {
             Msg::PageTransitionStart(id) => self.start_page_transition(id),
             Msg::PageTransitionFinish(id) => self.finish_page_transition_if(id),
             Msg::TogglePane => self.shell.pane_open = !self.shell.pane_open,
+            Msg::ToggleFullscreen => self.set_fullscreen(!self.shell.fullscreen),
+            Msg::ExitFullscreen => self.set_fullscreen(false),
             Msg::WindowCreated(hwnd) => {
                 self.hwnd = Some(hwnd);
                 crate::shell::window_hooks::install(hwnd);

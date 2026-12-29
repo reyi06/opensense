@@ -21,7 +21,22 @@ const UNKNOWN_TEMPERATURE: Color = Color::argb(0x66, 0x80, 0x80, 0x80);
 const MIN_COLUMN_WIDTH: f64 = 240.0;
 
 pub fn view(model: &Model, theme: Theme, animate_boost: bool, cx: &mut ViewContext<MainWindow>) -> Vec<View> {
-    let mut children: Vec<View> = vec![theme::page_title(l10n::get("Dashboard_Title/Text")).into()];
+    let header = Grid::new().columns([GridLength::STAR, GridLength::Auto]).children((
+        theme::page_title(l10n::get("Dashboard_Title/Text")),
+        Border::new()
+            .grid_column(1)
+            .vertical_alignment(VerticalAlignment::Center)
+            .content(
+                Button::new()
+                    .content(TextBlock::new().text(l10n::get(if model.shell.fullscreen {
+                        "Fullscreen_Exit/Content"
+                    } else {
+                        "Fullscreen_Enter/Content"
+                    })))
+                    .on_click(cx.message(Msg::ToggleFullscreen)),
+            ),
+    ));
+    let mut children: Vec<View> = vec![header.into()];
     if model.fans.failsafe {
         children.push(
             InfoBar::new()
@@ -38,21 +53,18 @@ pub fn view(model: &Model, theme: Theme, animate_boost: bool, cx: &mut ViewConte
     children
 }
 
-/// Temperatures and fans.
+/// The temperature graphs across the page (CPU on top, GPU below it), then the fan tiles.
 fn tiles(model: &Model, theme: Theme, animate_boost: bool) -> View {
     let monitor = &model.monitor;
-    let mut tiles = vec![(
-        "cpu".to_owned(),
-        temperature_tile(
-            "cpu-chart",
-            l10n::get("Dashboard_CpuTemperature/Text"),
-            monitor.cpu_temperature(),
-            monitor.cpu_temperature_text(),
-            l10n::format("Dashboard_LoadDetail", &[&monitor.cpu_load_text(), &monitor.cpu_name]),
-            &monitor.cpu_history,
-            &monitor.cpu_load_history,
-            theme,
-        ),
+    let mut graphs: Vec<View> = vec![temperature_card(
+        "cpu-chart",
+        l10n::get("Dashboard_CpuTemperature/Text"),
+        monitor.cpu_temperature(),
+        monitor.cpu_temperature_text(),
+        l10n::format("Dashboard_LoadDetail", &[&monitor.cpu_load_text(), &monitor.cpu_name]),
+        &monitor.cpu_history,
+        &monitor.cpu_load_history,
+        theme,
     )];
     if monitor.has_gpu {
         let detail = if monitor.gpu_asleep() {
@@ -60,35 +72,44 @@ fn tiles(model: &Model, theme: Theme, animate_boost: bool) -> View {
         } else {
             l10n::format("Dashboard_LoadDetail", &[&monitor.gpu_load_text(), &monitor.gpu_name])
         };
-        tiles.push((
-            "gpu".to_owned(),
-            temperature_tile(
-                "gpu-chart",
-                l10n::get("Dashboard_GpuTemperature/Text"),
-                monitor.gpu_temperature(),
-                monitor.gpu_temperature_text(),
-                detail,
-                &monitor.gpu_history,
-                &monitor.gpu_load_history,
-                theme,
-            ),
+        graphs.push(temperature_card(
+            "gpu-chart",
+            l10n::get("Dashboard_GpuTemperature/Text"),
+            monitor.gpu_temperature(),
+            monitor.gpu_temperature_text(),
+            detail,
+            &monitor.gpu_history,
+            &monitor.gpu_load_history,
+            theme,
         ));
     }
-    for fan in &monitor.fans {
-        tiles.push((
-            format!("fan-{}", fan.id.name()),
-            fan_tile(fan, model, theme, animate_boost),
-        ));
+    let graphs: View = StackPanel::new().spacing(16.0).children(graphs).into();
+    let fan_tiles: Vec<(String, View)> = monitor
+        .fans
+        .iter()
+        .map(|fan| {
+            (
+                format!("fan-{}", fan.id.name()),
+                fan_tile(fan, model, theme, animate_boost),
+            )
+        })
+        .collect();
+    if fan_tiles.is_empty() {
+        return graphs;
     }
-    tile_grid::view(tiles, model.page_width(), MIN_COLUMN_WIDTH)
+    StackPanel::new()
+        .spacing(16.0)
+        .children((graphs, tile_grid::view(fan_tiles, model.page_width(), MIN_COLUMN_WIDTH)))
+        .into()
 }
 
+/// A temperature graph across the full width: its reading on the left, the chart taking the rest.
 /// `key`: the chart's, unique on the page (component keys are the page's, not the tile's).
 #[expect(
     clippy::too_many_arguments,
     reason = "the CPU and GPU tiles differ in every one of them"
 )]
-fn temperature_tile(
+fn temperature_card(
     key: &'static str,
     caption: &str,
     celsius: Option<f64>,
@@ -110,6 +131,16 @@ fn temperature_tile(
     let header = Grid::new()
         .margin(Thickness::new(0.0, 0.0, 0.0, 4.0))
         .children((theme::caption_muted(caption, theme), dot));
+    let info = StackPanel::new()
+        .spacing(2.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((
+            header,
+            theme::tile_value(value),
+            theme::caption_muted(detail, theme)
+                .text_wrapping(TextWrapping::NoWrap)
+                .text_trimming(TextTrimming::CharacterEllipsis),
+        ));
     let chart = CanvasInput::new(
         HistoryChart {
             series: history.snapshot(),
@@ -118,19 +149,13 @@ fn temperature_tile(
         theme.palette(),
     );
     let body = Grid::new()
-        .rows([GridLength::Auto, GridLength::Auto, GridLength::Auto, GridLength::STAR])
-        .row_spacing(2.0)
+        .columns([GridLength::Auto, GridLength::STAR])
+        .column_spacing(24.0)
         .children((
-            header,
-            theme::tile_value(value).grid_row(1),
-            theme::caption_muted(detail, theme)
-                .text_wrapping(TextWrapping::NoWrap)
-                .text_trimming(TextTrimming::CharacterEllipsis)
-                .grid_row(2),
+            Border::new().width(240.0).content(info),
             Border::new()
-                .grid_row(3)
-                .min_height(110.0)
-                .margin(Thickness::new(0.0, 12.0, 0.0, 0.0))
+                .grid_column(1)
+                .min_height(180.0)
                 .content(component::<Canvas<HistoryChart>>(key, chart)),
         ));
     theme::card(theme)

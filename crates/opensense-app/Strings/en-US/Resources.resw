@@ -2112,4 +2112,36 @@ Details: {1}</value>
     <value>Edit these curves in fan-profiles.json in %APPDATA%\OpenSense.</value>
     <comment>Fans page note under the fan profile: where the curves are edited. fan-profiles.json is a file name and %APPDATA%\OpenSense a folder path: keep both.</comment>
   </data>
+  <data name="Fans_ProfileEdit/Content" xml:space="preserve">
+    <value>Edit curves</value>
+    <comment>Button of the Fan profile card: opens the curve editor for the profile shown.</comment>
+  </data>
+  <data name="Fans_ProfileSave/Content" xml:space="preserve">
+    <value>Save</value>
+    <comment>Button of the Fan profile curve editor: writes the edited curves to fan-profiles.json and runs them.</comment>
+  </data>
+  <data name="Fans_ProfileCancel/Content" xml:space="preserve">
+    <value>Cancel</value>
+    <comment>Button of the Fan profile curve editor: closes it without saving.</comment>
+  </data>
+  <data name="Fans_ProfileEditing/Text" xml:space="preserve">
+    <value>Editing {0}</value>
+    <comment>Line above the Fan profile curve editor. {0} = the profile's name (e.g. Balanced).</comment>
+  </data>
+  <data name="Fans_ProfileCpu/Text" xml:space="preserve">
+    <value>CPU curve</value>
+    <comment>Label of the CPU curve editor in the Fan profile card.</comment>
+  </data>
+  <data name="Fans_ProfileGpu/Text" xml:space="preserve">
+    <value>GPU curve</value>
+    <comment>Label of the GPU curve editor in the Fan profile card.</comment>
+  </data>
+  <data name="Fullscreen_Enter/Content" xml:space="preserve">
+    <value>Fullscreen</value>
+    <comment>Button on the Dashboard and item in the tray menu: borderless fullscreen (F11).</comment>
+  </data>
+  <data name="Fullscreen_Exit/Content" xml:space="preserve">
+    <value>Exit fullscreen</value>
+    <comment>Same button and menu item while fullscreen (F11 or Escape leaves it).</comment>
+  </data>
 </root>

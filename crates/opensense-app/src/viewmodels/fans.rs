@@ -133,8 +133,12 @@ impl Default for FanProfiles {
             gpu: gpu.to_vec(),
         };
         Self {
-            // Balanced: 30 % to 50 °C → 100 % at 73 °C; GPU 30 % to 61 °C, 60 % at 62 °C → 100 % at 65 °C.
-            balanced: curves(&[(50, 30), (73, 100)], &[(61, 30), (62, 60), (65, 100)]),
+            // Balanced: 30 % up to 55 °C, a slow rise to 38 % at 65 °C, then steep: 50 % at 70 °C, 78 % at 75 °C,
+            // 100 % at 78 °C (CPU and GPU alike).
+            balanced: curves(
+                &[(55, 30), (65, 38), (70, 50), (75, 78), (78, 100)],
+                &[(55, 30), (65, 38), (70, 50), (75, 78), (78, 100)],
+            ),
             // Muted: 10 % up to 70 °C, then a convex ramp (20, 50) to 100 % at 75 °C; GPU 10 % up to 65 °C,
             // then (22, 55) to 100 % at 75 °C.
             muted: curves(
@@ -185,14 +189,40 @@ impl FanProfiles {
         if let Some(directory) = path.parent() {
             let _ = std::fs::create_dir_all(directory);
         }
-        if let Err(error) = std::fs::write(&path, Self::default_text()) {
+        if let Err(error) = std::fs::write(&path, Self::default().to_text()) {
             log::error!("Could not write {}: {error}", path.display());
         }
     }
 
-    /// The defaults as the file shows them: one chip's points per line, so they are easy to edit.
-    pub fn default_text() -> String {
-        let profiles = Self::default();
+    /// Writes the profiles to `fan-profiles.json`, in the same text the defaults use.
+    pub fn save(&self) -> std::io::Result<()> {
+        let path = Self::path();
+        if let Some(directory) = path.parent() {
+            std::fs::create_dir_all(directory)?;
+        }
+        let temp = path.with_extension("json.tmp");
+        std::fs::write(&temp, self.to_text())?;
+        std::fs::rename(&temp, &path)
+    }
+
+    /// Stores a curve's points for `chip` in `preset`.
+    pub fn set_curve(&mut self, preset: FanPreset, chip: FanChip, curve: &FanCurve) {
+        let points: Vec<(i32, i32)> = curve.points().iter().map(|p| (p.temperature, p.percent)).collect();
+        let curves = match preset {
+            FanPreset::Balanced => &mut self.balanced,
+            FanPreset::Muted => &mut self.muted,
+            FanPreset::Whisper => &mut self.whisper,
+            FanPreset::Chill => &mut self.chill,
+        };
+        match chip {
+            FanChip::Gpu => curves.gpu = points,
+            _ => curves.cpu = points,
+        }
+    }
+
+    /// The profiles as the file shows them: one chip's points per line, so they are easy to edit.
+    pub fn to_text(&self) -> String {
+        let profiles = self;
         let points = |points: &[(i32, i32)]| {
             let items: Vec<String> = points.iter().map(|(t, p)| format!("[{t}, {p}]")).collect();
             format!("[{}]", items.join(", "))
@@ -240,11 +270,21 @@ impl FanProfiles {
     }
 }
 
+/// The curves being edited for one fan profile in the app, before Save writes them to the file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProfileEdit {
+    pub preset: FanPreset,
+    pub cpu: FanCurve,
+    pub gpu: FanCurve,
+}
+
 #[derive(Default)]
 pub struct FanControlViewModel {
     pub manual_fans: Vec<ManualFan>,
     pub operating_modes: Vec<OperatingModeOption>,
     pub mode: FanControlMode,
+    /// The profile whose curves are open in the editor; Save writes them to `fan-profiles.json`.
+    pub profile_edit: Option<ProfileEdit>,
     /// Custom speeds are the fans' own, not added to Auto: the engine runs a fan at full speed where Anti-throttle would
     /// boost it, and CoolBoost only changes Auto.
     pub fixed_speeds: bool,
@@ -504,6 +544,7 @@ impl FanControlViewModel {
 
     /// Switches the fans to a profile: Custom mode, every fan following its chip's curve in the file as it is now.
     pub fn set_preset(&mut self, preset: FanPreset) -> Option<u64> {
+        self.profile_edit = None;
         self.set_preset_in(preset, &FanProfiles::load())
     }
 
@@ -517,6 +558,53 @@ impl FanControlViewModel {
         }
         self.mode = FanControlMode::Custom;
         Some(self.changed())
+    }
+
+    /// Opens the profile editor on the profile the fans run now, with the curves the file has.
+    pub fn edit_profile(&mut self) -> bool {
+        let Some(preset) = self.preset() else {
+            return false;
+        };
+        let profiles = FanProfiles::load();
+        self.profile_edit = Some(ProfileEdit {
+            preset,
+            cpu: profiles.curve(preset, FanChip::Cpu),
+            gpu: profiles.curve(preset, FanChip::Gpu),
+        });
+        true
+    }
+
+    /// A curve the user changed in the profile editor.
+    pub fn set_profile_curve(&mut self, chip: FanChip, curve: FanCurve) -> bool {
+        let Some(edit) = self.profile_edit.as_mut() else {
+            return false;
+        };
+        let slot = match chip {
+            FanChip::Gpu => &mut edit.gpu,
+            _ => &mut edit.cpu,
+        };
+        if *slot == curve {
+            return false;
+        }
+        *slot = curve;
+        true
+    }
+
+    pub fn cancel_profile_edit(&mut self) {
+        self.profile_edit = None;
+    }
+
+    /// Writes the edited curves to `fan-profiles.json` and has the fans run them; the push generation, if the
+    /// engine still has the old curves.
+    pub fn save_profile(&mut self) -> Option<u64> {
+        let edit = self.profile_edit.take()?;
+        let mut profiles = FanProfiles::load();
+        profiles.set_curve(edit.preset, FanChip::Cpu, &edit.cpu);
+        profiles.set_curve(edit.preset, FanChip::Gpu, &edit.gpu);
+        if let Err(error) = profiles.save() {
+            log::error!("Could not save {}: {error}", FanProfiles::path().display());
+        }
+        self.set_preset(edit.preset)
     }
 
     pub fn set_auto_boost(&mut self, on: bool) -> Option<u64> {
@@ -759,8 +847,50 @@ mod tests {
         );
         // The text the app writes reads back as the same profiles.
         assert_eq!(
-            serde_json::from_str::<FanProfiles>(&FanProfiles::default_text()).unwrap(),
+            serde_json::from_str::<FanProfiles>(&FanProfiles::default().to_text()).unwrap(),
             defaults
         );
+    }
+
+    #[test]
+    fn the_editor_edits_one_preset_and_the_text_round_trips() {
+        let profiles = FanProfiles::default();
+        let mut edited = profiles.clone();
+        let curve = FanCurve::from_pairs(&[(55, 30), (78, 100)]);
+        edited.set_curve(FanPreset::Balanced, FanChip::Cpu, &curve);
+        assert_eq!(edited.curve(FanPreset::Balanced, FanChip::Cpu), curve);
+        assert_eq!(
+            edited.curve(FanPreset::Balanced, FanChip::Gpu),
+            profiles.curve(FanPreset::Balanced, FanChip::Gpu)
+        );
+        assert_eq!(
+            edited.curve(FanPreset::Muted, FanChip::Cpu),
+            profiles.curve(FanPreset::Muted, FanChip::Cpu)
+        );
+        let back: FanProfiles = serde_json::from_str(&edited.to_text()).unwrap();
+        assert_eq!(back, edited);
+    }
+
+    #[test]
+    fn the_profile_editor_tracks_and_cancels_changes() {
+        let profiles = FanProfiles::default();
+        let mut fans = view_model();
+        assert!(!fans.edit_profile());
+        fans.profile_edit = Some(ProfileEdit {
+            preset: FanPreset::Chill,
+            cpu: profiles.curve(FanPreset::Chill, FanChip::Cpu),
+            gpu: profiles.curve(FanPreset::Chill, FanChip::Gpu),
+        });
+        let edited = FanCurve::from_pairs(&[(40, 55), (58, 100)]);
+        assert!(fans.set_profile_curve(FanChip::Cpu, edited.clone()));
+        assert!(!fans.set_profile_curve(FanChip::Cpu, edited.clone()));
+        assert_eq!(fans.profile_edit.as_ref().unwrap().cpu, edited);
+        assert_eq!(
+            fans.profile_edit.as_ref().unwrap().gpu,
+            profiles.curve(FanPreset::Chill, FanChip::Gpu)
+        );
+        fans.cancel_profile_edit();
+        assert!(fans.profile_edit.is_none());
+        assert!(!fans.set_profile_curve(FanChip::Cpu, edited));
     }
 }

@@ -197,18 +197,113 @@ fn profile_card(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow>) -
         theme,
     }
     .view(|i| cx.message(Msg::Fans(FansMsg::Preset(FAN_PRESETS[i]))));
-    let description = match active {
-        Some(preset) => curve_caption(&profiles, preset),
-        None if fans.is_custom() => names::fan_mode_description(FanControlMode::Custom, fans.fixed_speeds).to_owned(),
-        None => fans.mode_description().to_owned(),
-    };
+    let mut children: Vec<View> = vec![theme::subtitle(l10n::get("Fans_Profile/Header")).into(), presets.into()];
+    if let Some(edit) = &fans.profile_edit {
+        children.push(
+            theme::caption_muted(
+                l10n::format("Fans_ProfileEditing/Text", &[&names::fan_preset(edit.preset)]),
+                theme,
+            )
+            .into(),
+        );
+        children.push(
+            Grid::new()
+                .columns([GridLength::STAR, GridLength::STAR])
+                .column_spacing(16.0)
+                .children((
+                    Border::new().grid_column(0).content(profile_curve_editor(
+                        FanChip::Cpu,
+                        &edit.cpu,
+                        l10n::get("Fans_ProfileCpu/Text"),
+                        "profile-curve-cpu",
+                        model,
+                        theme,
+                        cx,
+                    )),
+                    Border::new().grid_column(1).content(profile_curve_editor(
+                        FanChip::Gpu,
+                        &edit.gpu,
+                        l10n::get("Fans_ProfileGpu/Text"),
+                        "profile-curve-gpu",
+                        model,
+                        theme,
+                        cx,
+                    )),
+                ))
+                .into(),
+        );
+        children.push(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(8.0)
+                .children((
+                    Button::new()
+                        .style(ButtonStyle::Accent)
+                        .content(TextBlock::new().text(l10n::get("Fans_ProfileSave/Content")))
+                        .on_click(cx.message(Msg::Fans(FansMsg::SaveProfile))),
+                    Button::new()
+                        .content(TextBlock::new().text(l10n::get("Fans_ProfileCancel/Content")))
+                        .on_click(cx.message(Msg::Fans(FansMsg::CancelProfileEdit))),
+                ))
+                .into(),
+        );
+    } else {
+        let description = match active {
+            Some(preset) => curve_caption(&profiles, preset),
+            None if fans.is_custom() => {
+                names::fan_mode_description(FanControlMode::Custom, fans.fixed_speeds).to_owned()
+            }
+            None => fans.mode_description().to_owned(),
+        };
+        children.push(theme::caption_muted(description, theme).into());
+        children.push(theme::caption_muted(l10n::get("Fans_ProfileConfig/Text"), theme).into());
+        if active.is_some() {
+            children.push(
+                Button::new()
+                    .content(TextBlock::new().text(l10n::get("Fans_ProfileEdit/Content")))
+                    .on_click(cx.message(Msg::Fans(FansMsg::EditProfile)))
+                    .into(),
+            );
+        }
+    }
     theme::card(theme)
-        .content(StackPanel::new().spacing(10.0).children((
-            theme::subtitle(l10n::get("Fans_Profile/Header")),
-            presets,
-            theme::caption_muted(description, theme),
-            theme::caption_muted(l10n::get("Fans_ProfileConfig/Text"), theme),
-        )))
+        .content(StackPanel::new().spacing(10.0).children(children))
+        .into()
+}
+
+/// One chip's curve in the profile editor, with the live marker from the fan that follows it.
+fn profile_curve_editor(
+    chip: FanChip,
+    curve: &FanCurve,
+    title: &str,
+    cache_key: &str,
+    model: &Model,
+    theme: Theme,
+    cx: &mut ViewContext<MainWindow>,
+) -> View {
+    let (live_temperature, live_percent) = model
+        .fans
+        .manual_fans
+        .iter()
+        .find(|fan| fan.curve.chip == chip)
+        .map(|fan| (fan.curve.live_temperature, fan.curve.live_percent))
+        .unwrap_or((f64::NAN, f64::NAN));
+    let input = CurveEditorInput {
+        curve: curve.clone(),
+        live_temperature,
+        live_percent,
+        fahrenheit: model.monitor.use_fahrenheit,
+        palette: theme.palette(),
+        on_change: cx.callback(move |curve| Msg::Fans(FansMsg::ProfileCurve(chip, curve))),
+    };
+    StackPanel::new()
+        .spacing(8.0)
+        .children((
+            theme::caption(title),
+            Border::new()
+                .height(280.0)
+                .content(component::<FanCurveEditor>(cache_key.to_owned(), input)),
+        ))
         .into()
 }
 

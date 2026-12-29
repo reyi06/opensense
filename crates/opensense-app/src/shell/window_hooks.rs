@@ -5,14 +5,18 @@
 //! - Showing and hiding it tells the app, which shows important notices as toasts only while it is hidden.
 //! - In a start into the notification area ([`super::hidden_start`]) the window is hidden the moment it is first shown.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOTOWNER, GetAncestor, GetForegroundWindow, IsIconic, IsWindowVisible, SIZE_MAXIMIZED, SIZE_MINIMIZED,
-    SIZE_RESTORED, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_NCDESTROY,
-    WM_SHOWWINDOW, WM_SIZE,
+    GA_ROOTOWNER, GWL_STYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement, HWND_NOTOPMOST,
+    HWND_TOPMOST, IsIconic, IsWindowVisible, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WM_CLOSE, WM_KEYDOWN,
+    WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE, WM_SYSKEYDOWN, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::app::{Msg, send};
@@ -22,6 +26,63 @@ const SUBCLASS_ID: usize = 0x4F53; // "OS"
 thread_local! {
     static EXITING: Cell<bool> = const { Cell::new(false) };
     static WINDOW: Cell<isize> = const { Cell::new(0) };
+    /// Borderless fullscreen is on, with the style and placement the window had before it.
+    static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
+    static SAVED: RefCell<Option<(isize, WINDOWPLACEMENT)>> = const { RefCell::new(None) };
+}
+
+/// Borderless fullscreen ("windowed fullscreen"): the window fills its monitor with no title bar or frame, and is
+/// still a normal window. F11 toggles it; Escape leaves it.
+pub fn set_fullscreen(hwnd: isize, on: bool) {
+    let window = HWND(hwnd as *mut _);
+    unsafe {
+        if FULLSCREEN.with(Cell::get) == on {
+            return;
+        }
+        FULLSCREEN.with(|state| state.set(on));
+        if on {
+            let mut placement = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let _ = GetWindowPlacement(window, &mut placement);
+            let style = GetWindowLongPtrW(window, GWL_STYLE);
+            SAVED.with(|saved| *saved.borrow_mut() = Some((style, placement)));
+            let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                let area = info.rcMonitor;
+                let borderless =
+                    (style & !(WS_OVERLAPPEDWINDOW.0 as isize)) | WS_POPUP.0 as isize | WS_VISIBLE.0 as isize;
+                SetWindowLongPtrW(window, GWL_STYLE, borderless);
+                let _ = SetWindowPos(
+                    window,
+                    Some(HWND_TOPMOST),
+                    area.left,
+                    area.top,
+                    area.right - area.left,
+                    area.bottom - area.top,
+                    SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+            }
+        } else if let Some((style, placement)) = SAVED.with(|saved| saved.borrow_mut().take()) {
+            SetWindowLongPtrW(window, GWL_STYLE, style);
+            let _ = SetWindowPlacement(window, &placement);
+            let _ = SetWindowPos(
+                window,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+            let _ = SetForegroundWindow(window);
+        }
+    }
 }
 
 /// Subclasses the main window (once).
@@ -110,7 +171,22 @@ unsafe extern "system" fn procedure(
             }
             _ => {}
         },
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let key = wparam.0 as u32;
+            if key == VK_F11.0 as u32 {
+                send(Msg::ToggleFullscreen);
+                return LRESULT(0);
+            }
+            if key == VK_ESCAPE.0 as u32 && FULLSCREEN.with(Cell::get) {
+                send(Msg::ExitFullscreen);
+                return LRESULT(0);
+            }
+        }
         WM_NCDESTROY => unsafe {
+            FULLSCREEN.with(|state| state.set(false));
+            SAVED.with(|saved| {
+                let _ = saved.borrow_mut().take();
+            });
             _ = RemoveWindowSubclass(hwnd, Some(procedure), SUBCLASS_ID);
         },
         _ => {}
