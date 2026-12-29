@@ -19,6 +19,7 @@ use crate::controls::per_key_keyboard::KeyPick;
 use crate::dialogs::{DialogKind, Dialogs};
 use crate::localization::{self as l10n, names};
 use crate::notices::{Notices, Severity};
+use crate::services::cpu_mode::{self, AWAY_POLL, CPU_MODES, CpuMode, CpuModeService};
 use crate::services::tray::{MenuEntry, TrayIcon, TrayOptions};
 use crate::session::{Session, SessionChange, SessionEvent, SessionNews, SessionState};
 use crate::shell::window::{COMPACT_PANE_WIDTH, MainWindow, PANE_WIDTH, WindowInput};
@@ -29,7 +30,7 @@ use crate::ui_thread;
 use crate::user_settings::{SAVE_DELAY, UserSettingsService};
 use crate::viewmodels::battery::BatteryViewModel;
 use crate::viewmodels::bios::BiosSettingsViewModel;
-use crate::viewmodels::fans::{FAN_MODES, FanControlViewModel, PUSH_DELAY};
+use crate::viewmodels::fans::{FAN_MODES, FAN_PRESETS, FanControlViewModel, PUSH_DELAY};
 use crate::viewmodels::gpu_clocks::GpuClocksViewModel;
 use crate::viewmodels::lighting::{APPLY_DELAY, KeyGroup, LightingMode, LightingViewModel};
 use crate::viewmodels::monitor::MonitorViewModel;
@@ -226,6 +227,7 @@ pub enum Msg {
     RetryElevation,
     StartService,
     Fans(FansMsg),
+    CpuMode(CpuMode),
     Lighting(LightingMsg),
     System(SystemMsg),
     Settings(SettingsMsg),
@@ -328,6 +330,7 @@ pub enum LightingMsg {
 #[derive(Clone, Debug, PartialEq)]
 pub enum FansMsg {
     Mode(FanControlMode),
+    Preset(crate::viewmodels::fans::FanPreset),
     AutoBoost(bool),
     CoolBoost(bool),
     FanTable(usize),
@@ -380,6 +383,7 @@ pub struct Model {
     pub shell: Shell,
     pub monitor: MonitorViewModel,
     pub fans: FanControlViewModel,
+    pub cpu: CpuModeService,
     pub lighting: LightingViewModel,
     pub system: SystemViewModel,
     pub battery: BatteryViewModel,
@@ -433,6 +437,7 @@ impl Model {
             },
             monitor: MonitorViewModel::new(fahrenheit),
             fans: FanControlViewModel::default(),
+            cpu: CpuModeService::load(),
             lighting: LightingViewModel::default(),
             system: SystemViewModel::default(),
             battery: BatteryViewModel::default(),
@@ -583,9 +588,43 @@ impl Model {
         };
         self.battery.show_calibration(telemetry.battery.as_ref());
         self.gpu_clocks.show(Some(&telemetry));
+        let cpu_load = telemetry.cpu_load;
         self.monitor
             .apply(telemetry, self.session.capabilities().fixed_fan_speeds);
         self.fans.on_telemetry(&self.session);
+        self.cpu.on_telemetry(cpu_load);
+    }
+
+    /// Picks a CPU mode (Away, Auto, Max) and starts or stops Away's poll with it.
+    pub fn set_cpu_mode(&mut self, mode: CpuMode) {
+        let usage = self.session.latest.as_ref().and_then(|t| t.cpu_load);
+        self.cpu.set_mode(mode, usage);
+        self.schedule_cpu_poll();
+    }
+
+    /// Applies the saved CPU mode as the app starts.
+    pub fn resume_cpu_mode(&mut self) {
+        self.cpu.resume();
+        self.schedule_cpu_poll();
+    }
+
+    /// Away asks the Bedrock server about its players every [`AWAY_POLL`], off the UI thread; the answer comes back
+    /// as a job ([`CpuModeService::apply_players`]).
+    fn schedule_cpu_poll(&mut self) {
+        ui_thread::cancel_timer(ui_thread::TIMER_CPU_AWAY_POLL);
+        if self.cpu.mode() != CpuMode::Away {
+            return;
+        }
+        schedule_after(ui_thread::TIMER_CPU_AWAY_POLL, AWAY_POLL, |model| {
+            if model.cpu.mode() != CpuMode::Away {
+                return;
+            }
+            model.schedule_cpu_poll();
+            std::thread::spawn(|| {
+                let players = cpu_mode::bedrock_players();
+                post(move |model| model.cpu.apply_players(players));
+            });
+        });
     }
 
     fn select_initial_page(&mut self) {
@@ -745,6 +784,7 @@ impl Model {
         let fans = &mut self.fans;
         let push = match msg {
             FansMsg::Mode(mode) => fans.set_mode(mode),
+            FansMsg::Preset(preset) => fans.set_preset(preset),
             FansMsg::AutoBoost(on) => fans.set_auto_boost(on),
             FansMsg::CoolBoost(on) => fans.set_cool_boost(on),
             FansMsg::FanTable(index) => fans.set_fan_table(index),
@@ -1047,6 +1087,44 @@ impl Model {
                 items,
             });
         }
+        if self.fans.cooling_available {
+            let current = self.fans.preset();
+            let items = FAN_PRESETS
+                .iter()
+                .map(|preset| {
+                    let preset = *preset;
+                    MenuEntry::Radio {
+                        text: names::fan_preset(preset).into(),
+                        group: "fanpreset",
+                        checked: current == Some(preset),
+                        action: Rc::new(move || send(Msg::Fans(FansMsg::Preset(preset)))),
+                    }
+                })
+                .collect();
+            entries.push(MenuEntry::Submenu {
+                text: l10n::get("Tray_FanProfile").into(),
+                items,
+            });
+        }
+        {
+            let current = self.cpu.mode();
+            let items = CPU_MODES
+                .iter()
+                .map(|mode| {
+                    let mode = *mode;
+                    MenuEntry::Radio {
+                        text: names::cpu_mode(mode).into(),
+                        group: "cpumode",
+                        checked: current == mode,
+                        action: Rc::new(move || send(Msg::CpuMode(mode))),
+                    }
+                })
+                .collect();
+            entries.push(MenuEntry::Submenu {
+                text: l10n::get("Tray_CpuMode").into(),
+                items,
+            });
+        }
         if self.fans.operating_modes_available {
             let items = self
                 .fans
@@ -1185,6 +1263,7 @@ impl Model {
                 });
             }
             Msg::Fans(msg) => self.on_fans(msg),
+            Msg::CpuMode(mode) => self.set_cpu_mode(mode),
             Msg::Lighting(msg) => self.on_lighting(msg),
             Msg::System(msg) => self.on_system(msg),
             Msg::Settings(msg) => self.on_settings(msg),
@@ -1283,6 +1362,7 @@ impl Application for OpenSenseApp {
             }
             crate::services::open_shortcut::on_pressed(|| send(Msg::ToggleWindow));
             crate::services::open_shortcut::set(model.user.current().ui.open_shortcut);
+            model.resume_cpu_mode();
             model.initialize();
         }
         OpenSenseApp {

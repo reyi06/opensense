@@ -87,6 +87,49 @@ pub fn option(mode: OperatingMode) -> OperatingModeOption {
 /// In [`FanControlMode`] order.
 pub const FAN_MODES: [FanControlMode; 3] = [FanControlMode::Auto, FanControlMode::Max, FanControlMode::Custom];
 
+/// Our fan profiles, in menu order. Each is Custom mode with a boost curve per chip, from the old tray's tables:
+/// the CPU curve runs from its floor at the low temperature to full boost at the high one; the GPU stays at its
+/// floor below `GpuEnter`, jumps to 60 % there and climbs to full boost at `GpuFullTemp` (the old step replaced its
+/// hysteresis; OpenSense's curve follower rises at once and only drops on a confirmed reading).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FanPreset {
+    Balanced,
+    Muted,
+    Whisper,
+    Chill,
+}
+
+pub const FAN_PRESETS: [FanPreset; 4] = [
+    FanPreset::Balanced,
+    FanPreset::Muted,
+    FanPreset::Whisper,
+    FanPreset::Chill,
+];
+
+impl FanPreset {
+    fn points(self, chip: FanChip) -> &'static [(i32, i32)] {
+        match (self, chip) {
+            // Balanced: 30 % to 50 °C → 100 % at 85 °C; GPU 30 % to 61 °C, 60 % at 62 °C → 100 % at 72 °C.
+            (FanPreset::Balanced, FanChip::Gpu) => &[(61, 30), (62, 60), (72, 100)],
+            (FanPreset::Balanced, _) => &[(50, 30), (85, 100)],
+            // Muted: 10 % to 70 °C → 100 % at 88 °C; GPU 10 % to 69 °C, 60 % at 70 °C → 100 % at 78 °C.
+            (FanPreset::Muted, FanChip::Gpu) => &[(69, 10), (70, 60), (78, 100)],
+            (FanPreset::Muted, _) => &[(70, 10), (88, 100)],
+            // Whisper: 5 % to 75 °C → 100 % at 88 °C; GPU 5 % to 71 °C, 60 % at 72 °C → 100 % at 78 °C.
+            (FanPreset::Whisper, FanChip::Gpu) => &[(71, 5), (72, 60), (78, 100)],
+            (FanPreset::Whisper, _) => &[(75, 5), (88, 100)],
+            // Chill: 50 % to 38 °C → 100 % at 60 °C; GPU 50 % to 49 °C, 60 % at 50 °C → 100 % at 55 °C.
+            (FanPreset::Chill, FanChip::Gpu) => &[(49, 50), (50, 60), (55, 100)],
+            (FanPreset::Chill, _) => &[(38, 50), (60, 100)],
+        }
+    }
+
+    /// The boost curve (temperature °C → boost %) for a fan cooling `chip`.
+    pub fn curve(self, chip: FanChip) -> FanCurve {
+        FanCurve::from_pairs(self.points(chip))
+    }
+}
+
 #[derive(Default)]
 pub struct FanControlViewModel {
     pub manual_fans: Vec<ManualFan>,
@@ -141,6 +184,23 @@ impl FanControlViewModel {
 
     pub fn mode_index(&self) -> usize {
         FAN_MODES.iter().position(|m| *m == self.mode).unwrap_or(0)
+    }
+
+    /// The profile the fans run now: Custom mode with every fan on the profile's curve.
+    pub fn preset(&self) -> Option<FanPreset> {
+        if self.mode != FanControlMode::Custom || self.manual_fans.is_empty() {
+            return None;
+        }
+        FAN_PRESETS.into_iter().find(|preset| {
+            self.manual_fans
+                .iter()
+                .all(|fan| fan.use_curve && fan.curve.curve == preset.curve(fan.curve.chip))
+        })
+    }
+
+    pub fn preset_index(&self) -> Option<usize> {
+        let preset = self.preset()?;
+        FAN_PRESETS.iter().position(|p| *p == preset)
     }
 
     pub fn mode_description(&self) -> &'static str {
@@ -332,6 +392,19 @@ impl FanControlViewModel {
         Some(self.changed())
     }
 
+    /// Switches the fans to a profile: Custom mode, every fan following its chip's curve for it.
+    pub fn set_preset(&mut self, preset: FanPreset) -> Option<u64> {
+        if self.manual_fans.is_empty() || self.preset() == Some(preset) {
+            return None;
+        }
+        for fan in &mut self.manual_fans {
+            fan.use_curve = true;
+            fan.curve.curve = preset.curve(fan.curve.chip);
+        }
+        self.mode = FanControlMode::Custom;
+        Some(self.changed())
+    }
+
     pub fn set_auto_boost(&mut self, on: bool) -> Option<u64> {
         (self.auto_boost_enabled != on).then(|| {
             self.auto_boost_enabled = on;
@@ -465,5 +538,85 @@ impl FanControlViewModel {
         self.mode_chosen = false;
         self.fan_table_chosen = false;
         Some(profile)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manual_fan(id: FanId, chip: FanChip) -> ManualFan {
+        ManualFan {
+            id,
+            name: "test".into(),
+            curve: CurveFan {
+                id,
+                chip,
+                name: "test".into(),
+                curve: FanCurve::default(),
+                limits: ThermalLimits::DEFAULT,
+                live_temperature: f64::NAN,
+                live_percent: f64::NAN,
+            },
+            percent_header: String::new(),
+            use_curve: false,
+            percent: 30.0,
+        }
+    }
+
+    fn view_model() -> FanControlViewModel {
+        FanControlViewModel {
+            manual_fans: vec![
+                manual_fan(FanId::Cpu, FanChip::Cpu),
+                manual_fan(FanId::Gpu, FanChip::Gpu),
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn presets_are_listed_in_menu_order_with_distinct_curves() {
+        assert_eq!(
+            FAN_PRESETS,
+            [
+                FanPreset::Balanced,
+                FanPreset::Muted,
+                FanPreset::Whisper,
+                FanPreset::Chill
+            ]
+        );
+        for chip in [FanChip::Cpu, FanChip::Gpu] {
+            for (i, preset) in FAN_PRESETS.iter().enumerate() {
+                for other in &FAN_PRESETS[i + 1..] {
+                    assert_ne!(preset.curve(chip), other.curve(chip));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn selecting_a_preset_sets_custom_mode_with_its_curves() {
+        let mut fans = view_model();
+        assert_eq!(fans.preset(), None);
+        assert!(fans.set_preset(FanPreset::Chill).is_some());
+        assert_eq!(fans.mode, FanControlMode::Custom);
+        assert_eq!(fans.preset(), Some(FanPreset::Chill));
+        assert_eq!(fans.preset_index(), Some(3));
+        assert!(fans.manual_fans.iter().all(|fan| fan.use_curve));
+        assert_eq!(fans.manual_fans[0].curve.curve, FanPreset::Chill.curve(FanChip::Cpu));
+        assert_eq!(fans.manual_fans[1].curve.curve, FanPreset::Chill.curve(FanChip::Gpu));
+
+        // Asking for the same profile again changes nothing.
+        assert!(fans.set_preset(FanPreset::Chill).is_none());
+        assert!(fans.set_preset(FanPreset::Muted).is_some());
+        assert_eq!(fans.preset(), Some(FanPreset::Muted));
+
+        // Editing a curve leaves the profiles; Auto is not one either.
+        fans.set_curve(0, FanCurve::from_pairs(&[(40, 20), (80, 100)]));
+        assert_eq!(fans.preset(), None);
+        assert_eq!(fans.preset_index(), None);
+        assert!(fans.set_preset(FanPreset::Balanced).is_some());
+        fans.set_mode(FanControlMode::Auto);
+        assert_eq!(fans.preset(), None);
     }
 }

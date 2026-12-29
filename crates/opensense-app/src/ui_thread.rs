@@ -26,6 +26,7 @@ pub const TIMER_TRANSITION_FALLBACK: usize = 4;
 pub const TIMER_UPDATE_CHECK: usize = 5;
 pub const TIMER_SETTINGS_RECONCILE: usize = 6;
 pub const TIMER_COPIED_RESET: usize = 7;
+pub const TIMER_CPU_AWAY_POLL: usize = 8;
 
 type Job = Box<dyn FnOnce() + Send>;
 type LocalJob = Box<dyn FnOnce()>;

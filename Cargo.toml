@@ -9,7 +9,7 @@ rust-version = "1.100"
 license = "GPL-3.0-or-later"
 authors = ["OpenSense contributors"]
 # Also where the app looks for updates (GitHub Releases).
-repository = "https://github.com/archivesteak/opensense"
+repository = "https://github.com/reyi06/opensense"
 
 # Every dependency version lives here; member crates write `name.workspace = true` and add their own `features`.
 # Always the latest release on crates.io.

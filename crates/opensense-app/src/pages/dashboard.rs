@@ -10,6 +10,7 @@ use crate::controls::segmented::{Segment, Segmented};
 use crate::controls::tile_grid;
 use crate::format::{self, SharedHistory, temperature_scale};
 use crate::localization::{self as l10n, names};
+use crate::services::cpu_mode::CPU_MODES;
 use crate::shell::window::MainWindow;
 use crate::theme::{self, Theme};
 use crate::viewmodels::fans::FAN_MODES;
@@ -292,6 +293,28 @@ fn performance_card(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow
             }));
         children.push(StackPanel::new().spacing(8.0).children((combo,)).into());
     }
+    let cpu_segments: Vec<Segment> = CPU_MODES
+        .iter()
+        .map(|mode| Segment::text(names::cpu_mode(*mode)))
+        .collect();
+    let cpu_modes = Segmented {
+        segments: &cpu_segments,
+        selected: Some(model.cpu.mode().index()),
+        enabled: true,
+        stretch: true,
+        theme,
+    }
+    .view(|i| cx.message(Msg::CpuMode(CPU_MODES[i])));
+    children.push(
+        StackPanel::new()
+            .spacing(12.0)
+            .children((
+                theme::caption_muted(l10n::get("Dashboard_CpuMode/Text"), theme),
+                cpu_modes,
+                theme::caption_muted(names::cpu_mode_description(model.cpu.mode()), theme),
+            ))
+            .into(),
+    );
     let power_source = l10n::get(if model.monitor.on_ac_power() {
         "PowerSource_PluggedIn"
     } else {

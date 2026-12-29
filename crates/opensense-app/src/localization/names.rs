@@ -9,6 +9,8 @@ use opensense_contract::lighting::{
 use opensense_contract::monitoring::{ChipSensor, SensorProblem, SensorStatus};
 
 use super::{format, get};
+use crate::services::cpu_mode::CpuMode;
+use crate::viewmodels::fans::FanPreset;
 
 /// Notices shown as a toast that replaces the one before (tag "opmode"), not as a banner in the window.
 pub fn is_mode_toast(kind: NoticeKind) -> bool {
@@ -48,6 +50,40 @@ pub fn fan_mode_description(mode: FanControlMode, fixed_speeds: bool) -> &'stati
         FanControlMode::Custom => get("FanMode_Custom_Description"),
         FanControlMode::Auto => get("FanMode_Auto_Description"),
     }
+}
+
+pub fn fan_preset(preset: FanPreset) -> &'static str {
+    get(match preset {
+        FanPreset::Balanced => "FanPreset_Balanced",
+        FanPreset::Muted => "FanPreset_Muted",
+        FanPreset::Whisper => "FanPreset_Whisper",
+        FanPreset::Chill => "FanPreset_Chill",
+    })
+}
+
+pub fn fan_preset_description(preset: FanPreset) -> &'static str {
+    get(match preset {
+        FanPreset::Balanced => "FanPreset_Balanced_Description",
+        FanPreset::Muted => "FanPreset_Muted_Description",
+        FanPreset::Whisper => "FanPreset_Whisper_Description",
+        FanPreset::Chill => "FanPreset_Chill_Description",
+    })
+}
+
+pub fn cpu_mode(mode: CpuMode) -> &'static str {
+    get(match mode {
+        CpuMode::Away => "CpuMode_Away",
+        CpuMode::Auto => "CpuMode_Auto",
+        CpuMode::Max => "CpuMode_Max",
+    })
+}
+
+pub fn cpu_mode_description(mode: CpuMode) -> &'static str {
+    get(match mode {
+        CpuMode::Away => "CpuMode_Away_Description",
+        CpuMode::Auto => "CpuMode_Auto_Description",
+        CpuMode::Max => "CpuMode_Max_Description",
+    })
 }
 
 pub fn operating_mode(mode: OperatingMode) -> &'static str {

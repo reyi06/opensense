@@ -3,6 +3,8 @@
 
 use windows_reactor::*;
 
+use opensense_contract::control::FanControlMode;
+
 use crate::app::{FansMsg, Model, Msg};
 use crate::controls::fan_curve_editor::{CurveEditorInput, FanCurveEditor};
 use crate::controls::fan_rotor::{FanRotor, FanRotorInput};
@@ -14,7 +16,7 @@ use crate::format;
 use crate::localization::{self as l10n, names};
 use crate::shell::window::MainWindow;
 use crate::theme::{self, Theme};
-use crate::viewmodels::fans::{FAN_MODES, ManualFan};
+use crate::viewmodels::fans::{FAN_MODES, FAN_PRESETS, ManualFan};
 use crate::viewmodels::monitor::FanReading;
 
 const MIN_COLUMN_WIDTH: f64 = 260.0;
@@ -25,6 +27,7 @@ pub fn view(model: &Model, theme: Theme, animate_boost: bool, cx: &mut ViewConte
     let mut children: Vec<View> = vec![
         theme::page_title(l10n::get("Fans_Title/Text")).into(),
         mode_card(model, theme, cx),
+        profile_card(model, theme, cx),
     ];
 
     let tiles: Vec<(String, View)> = model
@@ -172,6 +175,35 @@ fn mode_card(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow>) -> V
                 .spacing(10.0)
                 .children((modes, theme::caption_muted(fans.mode_description(), theme))),
         )
+        .into()
+}
+
+/// The fan profiles, in menu order: its own card, apart from the firmware modes above.
+fn profile_card(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow>) -> View {
+    let fans = &model.fans;
+    let segments: Vec<Segment> = FAN_PRESETS
+        .iter()
+        .map(|preset| Segment::text(names::fan_preset(*preset)))
+        .collect();
+    let presets = Segmented {
+        segments: &segments,
+        selected: fans.preset_index(),
+        enabled: fans.has_fans,
+        stretch: true,
+        theme,
+    }
+    .view(|i| cx.message(Msg::Fans(FansMsg::Preset(FAN_PRESETS[i]))));
+    let description = match fans.preset() {
+        Some(preset) => names::fan_preset_description(preset),
+        None if fans.is_custom() => names::fan_mode_description(FanControlMode::Custom, fans.fixed_speeds),
+        None => fans.mode_description(),
+    };
+    theme::card(theme)
+        .content(StackPanel::new().spacing(10.0).children((
+            theme::subtitle(l10n::get("Fans_Profile/Header")),
+            presets,
+            theme::caption_muted(description, theme),
+        )))
         .into()
 }
 
