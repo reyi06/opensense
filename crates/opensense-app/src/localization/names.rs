@@ -61,15 +61,6 @@ pub fn fan_preset(preset: FanPreset) -> &'static str {
     })
 }
 
-pub fn fan_preset_description(preset: FanPreset) -> &'static str {
-    get(match preset {
-        FanPreset::Balanced => "FanPreset_Balanced_Description",
-        FanPreset::Muted => "FanPreset_Muted_Description",
-        FanPreset::Whisper => "FanPreset_Whisper_Description",
-        FanPreset::Chill => "FanPreset_Chill_Description",
-    })
-}
-
 pub fn cpu_mode(mode: CpuMode) -> &'static str {
     get(match mode {
         CpuMode::Away => "CpuMode_Away",

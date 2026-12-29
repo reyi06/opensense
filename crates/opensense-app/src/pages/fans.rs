@@ -3,7 +3,8 @@
 
 use windows_reactor::*;
 
-use opensense_contract::control::FanControlMode;
+use opensense_contract::control::{CurvePoint, FanControlMode, FanCurve};
+use opensense_contract::hardware::FanChip;
 
 use crate::app::{FansMsg, Model, Msg};
 use crate::controls::fan_curve_editor::{CurveEditorInput, FanCurveEditor};
@@ -16,7 +17,7 @@ use crate::format;
 use crate::localization::{self as l10n, names};
 use crate::shell::window::MainWindow;
 use crate::theme::{self, Theme};
-use crate::viewmodels::fans::{FAN_MODES, FAN_PRESETS, ManualFan};
+use crate::viewmodels::fans::{FAN_MODES, FAN_PRESETS, FanPreset, FanProfiles, ManualFan};
 use crate::viewmodels::monitor::FanReading;
 
 const MIN_COLUMN_WIDTH: f64 = 260.0;
@@ -178,33 +179,60 @@ fn mode_card(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow>) -> V
         .into()
 }
 
-/// The fan profiles, in menu order: its own card, apart from the firmware modes above.
+/// The fan profiles, in menu order: its own card, apart from the firmware modes above. Their curves come from
+/// `fan-profiles.json`, read as it is now.
 fn profile_card(model: &Model, theme: Theme, cx: &mut ViewContext<MainWindow>) -> View {
     let fans = &model.fans;
+    let profiles = FanProfiles::load();
+    let active = fans.preset_in(&profiles);
     let segments: Vec<Segment> = FAN_PRESETS
         .iter()
         .map(|preset| Segment::text(names::fan_preset(*preset)))
         .collect();
     let presets = Segmented {
         segments: &segments,
-        selected: fans.preset_index(),
+        selected: active.and_then(|preset| FAN_PRESETS.iter().position(|p| *p == preset)),
         enabled: fans.has_fans,
         stretch: true,
         theme,
     }
     .view(|i| cx.message(Msg::Fans(FansMsg::Preset(FAN_PRESETS[i]))));
-    let description = match fans.preset() {
-        Some(preset) => names::fan_preset_description(preset),
-        None if fans.is_custom() => names::fan_mode_description(FanControlMode::Custom, fans.fixed_speeds),
-        None => fans.mode_description(),
+    let description = match active {
+        Some(preset) => curve_caption(&profiles, preset),
+        None if fans.is_custom() => names::fan_mode_description(FanControlMode::Custom, fans.fixed_speeds).to_owned(),
+        None => fans.mode_description().to_owned(),
     };
     theme::card(theme)
         .content(StackPanel::new().spacing(10.0).children((
             theme::subtitle(l10n::get("Fans_Profile/Header")),
             presets,
             theme::caption_muted(description, theme),
+            theme::caption_muted(l10n::get("Fans_ProfileConfig/Text"), theme),
         )))
         .into()
+}
+
+/// A profile's curves as they are in the file: each chip's floor and where it reaches its top boost.
+fn curve_caption(profiles: &FanProfiles, preset: FanPreset) -> String {
+    let cpu = curve_ends(&profiles.curve(preset, FanChip::Cpu));
+    let gpu = curve_ends(&profiles.curve(preset, FanChip::Gpu));
+    l10n::format(
+        "FanPreset_Curve/Text",
+        &[&cpu.0, &cpu.1, &cpu.2, &cpu.3, &gpu.0, &gpu.1, &gpu.2, &gpu.3],
+    )
+}
+
+/// A curve's first and last points: (floor %, floor °C, top %, top °C).
+fn curve_ends(curve: &FanCurve) -> (String, String, String, String) {
+    let points = curve.points();
+    let first = points.first().copied().unwrap_or(CurvePoint::new(20, 0));
+    let last = points.last().copied().unwrap_or(CurvePoint::new(100, 100));
+    (
+        first.percent.to_string(),
+        first.temperature.to_string(),
+        last.percent.to_string(),
+        last.temperature.to_string(),
+    )
 }
 
 /// A fan: its name and what drives it, its rotor, its speed.

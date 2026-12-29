@@ -30,7 +30,7 @@ use crate::ui_thread;
 use crate::user_settings::{SAVE_DELAY, UserSettingsService};
 use crate::viewmodels::battery::BatteryViewModel;
 use crate::viewmodels::bios::BiosSettingsViewModel;
-use crate::viewmodels::fans::{FAN_MODES, FAN_PRESETS, FanControlViewModel, PUSH_DELAY};
+use crate::viewmodels::fans::{FAN_MODES, FAN_PRESETS, FanControlViewModel, FanProfiles, PUSH_DELAY};
 use crate::viewmodels::gpu_clocks::GpuClocksViewModel;
 use crate::viewmodels::lighting::{APPLY_DELAY, KeyGroup, LightingMode, LightingViewModel};
 use crate::viewmodels::monitor::MonitorViewModel;
@@ -1362,6 +1362,7 @@ impl Application for OpenSenseApp {
             }
             crate::services::open_shortcut::on_pressed(|| send(Msg::ToggleWindow));
             crate::services::open_shortcut::set(model.user.current().ui.open_shortcut);
+            FanProfiles::write_default_if_missing();
             model.resume_cpu_mode();
             model.initialize();
         }

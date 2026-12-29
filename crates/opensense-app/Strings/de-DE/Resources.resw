@@ -2060,18 +2060,6 @@ Details: {1}</value>
   <data name="FanPreset_Chill" xml:space="preserve">
     <value>Chill</value>
   </data>
-  <data name="FanPreset_Balanced_Description" xml:space="preserve">
-    <value>Everyday cooling: 30% up to 50 °C, full speed at 85 °C on the CPU; 30% up to 61 °C, full speed at 72 °C on the GPU.</value>
-  </data>
-  <data name="FanPreset_Muted_Description" xml:space="preserve">
-    <value>Quieter: 10% up to 70 °C, full speed at 88 °C on the CPU; 10% up to 69 °C, full speed at 78 °C on the GPU.</value>
-  </data>
-  <data name="FanPreset_Whisper_Description" xml:space="preserve">
-    <value>Quietest: 5% up to 75 °C, full speed at 88 °C on the CPU; 5% up to 71 °C, full speed at 78 °C on the GPU.</value>
-  </data>
-  <data name="FanPreset_Chill_Description" xml:space="preserve">
-    <value>Coolest: 50% up to 38 °C, full speed at 60 °C on the CPU; 50% up to 49 °C, full speed at 55 °C on the GPU.</value>
-  </data>
   <data name="CpuMode_Away" xml:space="preserve">
     <value>Away</value>
   </data>
@@ -2101,5 +2089,13 @@ Details: {1}</value>
   </data>
   <data name="Dashboard_CpuMode/Text" xml:space="preserve">
     <value>CPU mode</value>
+  </data>
+  <data name="FanPreset_Curve/Text" xml:space="preserve">
+    <value>CPU {0}% up to {1} °C, {2}% at {3} °C · GPU {4}% up to {5} °C, {6}% at {7} °C</value>
+    <comment>Fan profile caption, filled from the profile's curves: {0} = CPU floor %, {1} = the temperature it holds that up to, {2} = CPU top %, {3} = the temperature it reaches that at; then the same four for the GPU.</comment>
+  </data>
+  <data name="Fans_ProfileConfig/Text" xml:space="preserve">
+    <value>Edit these curves in fan-profiles.json in %APPDATA%\OpenSense.</value>
+    <comment>Fans page note under the fan profile: where the curves are edited. fan-profiles.json is a file name and %APPDATA%\OpenSense a folder path: keep both.</comment>
   </data>
 </root>
