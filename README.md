@@ -34,6 +34,38 @@ Help translate OpenSense and this page into your language: see [Translations](#t
 
 </div>
 
+## About this fork
+
+This is [reyi06](https://github.com/reyi06)'s fork of [OpenSense](https://github.com/archivesteak/opensense), tailored
+to an **Acer Nitro AN515-57** (i5-11400H, RTX 3050 Ti Laptop GPU, BIOS V1.22). `main` carries the fork's changes and
+everything below still applies. Not affiliated with or endorsed by Acer or the OpenSense project.
+
+What this fork adds on top of upstream:
+
+- **Fan profiles** in the tray, on the Fans page and in the Fan profile card: **Balanced, Muted, Whisper, Chill** in
+  that order, each setting Custom mode with a boost curve per chip (CPU and GPU). The curves live in
+  `%APPDATA%\OpenSense\fan-profiles.json` as `[temperature °C, boost %]` points and are read on every selection and
+  render, so they can be edited there or with **Edit curves → Save** on the Fans page. A profile or chip left out
+  keeps its default; broken JSON falls back to the defaults (logged once).
+- **CPU modes** in the tray and on the Dashboard: **Away, Auto, Max** in that order, written to Windows' Maximum
+  processor state (`PROCTHROTTLEMAX`) on the active power plan. Away caps the CPU at 40 % (90 % while the local
+  Bedrock server at `127.0.0.1:19142` reports players) and closes a configured list of apps; Auto allows 99 % at
+  idle and 100 % while the CPU is busier than 40 %, dropping back below 30 %; Max keeps 100 %. The mode and Away's
+  saved values persist in `%APPDATA%\OpenSense\cpu-mode.json`.
+- **Instrument-panel Dashboard**: the CPU and GPU temperature graphs full width, CPU on top, each with a line at the
+  current temperature and a readout on hover; the fan cards below, each with the chip temperature beside the rotor.
+  The panel scales to the window (85 % width, centred); the Cooling and Performance cards moved to the Fans page.
+  **Borderless fullscreen** (F11, Escape, the Dashboard button or the tray) fills the monitor without a title bar.
+- **Boot logo**: a generated white-on-black `zwcxi` boot logo (Dune Rise wordmark, SIL OFL 1.1, licence in
+  [`boot-logo/fonts`](boot-logo/fonts/)) with its generator script in [`boot-logo/`](boot-logo/).
+- **Windows App SDK 2.7.2 runtime**: [`vendor/windows-reactor-setup`](vendor/windows-reactor-setup) raises the staged
+  runtime from 2.6.4 to 2.7.2 through `[patch.crates-io]`, fixing garbled rendering after moving the window between
+  displays with different scaling ([microsoft-ui-xaml#12464](https://github.com/microsoft/microsoft-ui-xaml/issues/12464)).
+- **Update checks** point at this fork's releases (none are published), so in-app updates cannot replace the fork
+  with upstream builds.
+
+Build it like upstream: `cargo build --workspace --release` (Rust 1.100+ with the MSVC toolchain on Windows).
+
 ## Features
 
 - **Real temperatures.** CPU and GPU are read from the chips themselves, like HWiNFO and ThrottleStop do, with 5-minute graphs.
